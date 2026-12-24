@@ -58,7 +58,7 @@ fn split_export_folders(path: &Path) -> Result<Option<Vec<PathBuf>>> {
             // Not well-formed: leave it to the exploder to report the error
             Err(_) | Ok(Event::Eof) => break,
             Ok(Event::Start(e) | Event::Empty(e)) => match e.name().as_ref() {
-                "FMPReport" if get_attribute(&e, "type").as_deref() == Some("Summary") => {
+                "FMPReport" if is_summary_type(get_attribute(&e, "type").as_deref()) => {
                     folders = Some(Vec::new());
                 }
                 "XML" if folders.is_some() => {
@@ -81,6 +81,12 @@ fn split_export_folders(path: &Path) -> Result<Option<Vec<PathBuf>>> {
         buf.clear();
     }
     Ok(folders)
+}
+
+/// Summary files are typed `Summary`; newer FileMaker versions (format 2.3.0.1) write
+/// `XMLv2_Summary` instead.
+fn is_summary_type(report_type: Option<&str>) -> bool {
+    matches!(report_type, Some("Summary" | "XMLv2_Summary"))
 }
 
 /// The folder a summary file refers to. The summary holds the absolute path on the
@@ -144,6 +150,42 @@ mod tests {
                 "Split/Split_ScriptCatalog.xml"
             ]
         );
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn xmlv2_summary_files_are_replaced_by_their_catalog_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "fm-xml-export-exploder-input-v2-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Split")).unwrap();
+        fs::write(
+            dir.join("Datenbankbericht.xml"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<FMPReport CreationDate="22.12.2026" CreationTime="13:17:19" type="XMLv2_Summary" version="2.3.0.1" membercount="1">
+	<File name="Split.fmp12" path="server.local">
+		<XML path="/Volumes/Other Machine/exports/Split/"></XML>
+	</File>
+</FMPReport>
+"#,
+        )
+        .unwrap();
+        fs::write(dir.join("Split/Split_ScriptCatalog.xml"), "").unwrap();
+
+        let files = input_files(&dir).unwrap();
+        let names: Vec<_> = files
+            .iter()
+            .map(|path| {
+                path.strip_prefix(&dir)
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(names, ["Split/Split_ScriptCatalog.xml"]);
 
         fs::remove_dir_all(&dir).unwrap();
     }
